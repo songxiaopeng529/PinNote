@@ -1,6 +1,7 @@
 # Build artifacts
 build/
 *.app
+*.dmg
 *.icns
 *.iconset/
 

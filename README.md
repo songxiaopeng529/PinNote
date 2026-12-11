@@ -13,11 +13,20 @@
   - 按 `↩`（回车）、双击或按 `⌘1` ~ `⌘9` 即可一键自动粘贴回原窗口。
 - **可视化快捷键录制**：点击面板右上角快捷键胶囊，直接按下任意组合键即可更换快捷键。
 
+## 下载安装（DMG 安装包）
+1. 前往 [GitHub Releases](https://github.com/songxiaopeng529/PinNote/releases/latest) 下载最新的 `PinNote-v1.0.0-macOS-arm64.dmg`（支持 Apple Silicon M1/M2/M3/M4，macOS 14.0+）。
+2. 双击打开 DMG，将 `PinNote.app` 拖入右侧 `Applications` 文件夹。
+3. 由于开源软件未购买付费 Apple 开发者公证，其他电脑首次从浏览器下载打开若提示“无法验证开发者/已损坏”，可在终端执行一行命令解除隔离属性后再打开：
+   ```bash
+   xattr -cr /Applications/PinNote.app
+   ```
+4. 首次启动后，在 `系统设置 -> 隐私与安全性 -> 辅助功能` 中开启 `PinNote` 即可正常使用全局划选存入与自动粘贴。
+
 ## 本地数据存储位置
 - 便签数据：`~/Library/Application Support/PinNote/notes.json`（纯 JSON 明文结构，方便备份或软链到云盘同步）
 
-## 重新编译与安装
+## 源码编译与打包 DMG
 ```bash
 zsh build_app.sh
-open /Applications/PinNote.app
+zsh package_dmg.sh 1.0.0
 ```
