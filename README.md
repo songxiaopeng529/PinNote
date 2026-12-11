@@ -21,6 +21,7 @@
    xattr -cr /Applications/PinNote.app
    ```
 4. 首次启动后，在 `系统设置 -> 隐私与安全性 -> 辅助功能` 中开启 `PinNote` 即可正常使用全局划选存入与自动粘贴。
+   - 💡 **版本升级提示**：覆盖升级新版本后，若遇到开关虽为开启状态但仍弹出权限提示（macOS 自签名哈希校验机制），只需在「辅助功能」列表中选中 `PinNote` 点击左下角 **`-`（移除）**，再点击 **`+`（重新添加）** 并重启 `PinNote` 即可。
 
 ## 本地数据存储位置
 - 便签数据：`~/Library/Application Support/PinNote/notes.json`
