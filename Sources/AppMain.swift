@@ -149,6 +149,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
             let code = Int(event.keyCode)
 
+            // 如果当前打开了「新建/编辑标签」或「设置」弹窗，优先只处理 Esc 关闭弹窗，其余按键（如回车提交标签）完全放行给弹窗
+            if self.uiState.hasModalOverlay {
+                if code == kVK_Escape {
+                    withAnimation(.spring(response: 0.22, dampingFraction: 0.88)) {
+                        self.uiState.tagModalMode = nil
+                        self.uiState.showSettings = false
+                    }
+                    self.uiState.requestedFocus = .search
+                    self.uiState.openToken = UUID()
+                    return nil
+                }
+                return event
+            }
+
             // Esc 关闭面板
             if code == kVK_Escape {
                 self.hidePanel(restoreFocus: true)

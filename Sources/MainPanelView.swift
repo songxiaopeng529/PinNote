@@ -13,6 +13,11 @@ final class PanelUIState: ObservableObject {
     @Published var requestedFocus: PanelFocusField = .search
     @Published var currentFocus: PanelFocusField? = .search
     @Published var showSettings: Bool = false
+    @Published var tagModalMode: TagModalMode? = nil
+
+    var hasModalOverlay: Bool {
+        showSettings || tagModalMode != nil
+    }
 }
 
 struct VisualEffectBackground: NSViewRepresentable {
@@ -66,25 +71,21 @@ struct MainPanelView: View {
                 Divider().opacity(0.45)
                 footerBar
             }
-            .blur(radius: uiState.showSettings ? 2.5 : 0)
-            .allowsHitTesting(!uiState.showSettings)
+            .blur(radius: uiState.hasModalOverlay ? 2.5 : 0)
+            .allowsHitTesting(!uiState.hasModalOverlay)
 
             if uiState.showSettings {
                 Color.black.opacity(0.18)
                     .contentShape(Rectangle())
                     .onTapGesture {
-                        withAnimation(.spring(response: 0.22, dampingFraction: 0.88)) {
-                            uiState.showSettings = false
-                        }
+                        closeOverlays()
                     }
 
                 SettingsDrawerView(
                     hotkeys: hotkeys,
                     storageURL: store.storageURL,
                     onClose: {
-                        withAnimation(.spring(response: 0.22, dampingFraction: 0.88)) {
-                            uiState.showSettings = false
-                        }
+                        closeOverlays()
                     }
                 )
                 .frame(width: 580)
@@ -92,6 +93,33 @@ struct MainPanelView: View {
                     RoundedRectangle(cornerRadius: 16, style: .continuous)
                         .fill(.regularMaterial)
                         .shadow(color: .black.opacity(0.22), radius: 24, y: 10)
+                )
+                .transition(.scale(scale: 0.96).combined(with: .opacity))
+            }
+
+            if let modalMode = uiState.tagModalMode {
+                Color.black.opacity(0.18)
+                    .contentShape(Rectangle())
+                    .onTapGesture {
+                        closeOverlays()
+                    }
+
+                TagEditorModalView(
+                    mode: modalMode,
+                    store: store,
+                    onClose: {
+                        closeOverlays()
+                    }
+                )
+                .frame(width: 420)
+                .background(
+                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                        .fill(.regularMaterial)
+                        .shadow(color: .black.opacity(0.24), radius: 24, y: 10)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                        .strokeBorder(Color.primary.opacity(0.12), lineWidth: 1)
                 )
                 .transition(.scale(scale: 0.96).combined(with: .opacity))
             }
@@ -115,7 +143,7 @@ struct MainPanelView: View {
         .onChange(of: store.searchQuery) { _, _ in
             store.ensureValidSelection()
         }
-        .onChange(of: store.filterCategory) { _, _ in
+        .onChange(of: store.filterTagID) { _, _ in
             store.ensureValidSelection()
         }
         .onChange(of: store.onlyPinned) { _, _ in
@@ -126,6 +154,23 @@ struct MainPanelView: View {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.04) {
                 focusedField = uiState.requestedFocus
             }
+        }
+    }
+
+    private func closeOverlays() {
+        withAnimation(.spring(response: 0.22, dampingFraction: 0.88)) {
+            uiState.showSettings = false
+            uiState.tagModalMode = nil
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.03) {
+            focusedField = .search
+        }
+    }
+
+    private func openTagModal(_ mode: TagModalMode) {
+        withAnimation(.spring(response: 0.22, dampingFraction: 0.88)) {
+            uiState.showSettings = false
+            uiState.tagModalMode = mode
         }
     }
 
@@ -175,6 +220,7 @@ struct MainPanelView: View {
 
             Button {
                 withAnimation(.spring(response: 0.25, dampingFraction: 0.85)) {
+                    uiState.tagModalMode = nil
                     uiState.showSettings.toggle()
                 }
             } label: {
@@ -198,7 +244,7 @@ struct MainPanelView: View {
         .padding(.vertical, 13)
     }
 
-    // MARK: - Filter Pills
+    // MARK: - Filter Pills + Custom Tag Actions
 
     private var categoryFilterBar: some View {
         ScrollView(.horizontal, showsIndicators: false) {
@@ -207,9 +253,9 @@ struct MainPanelView: View {
                     title: "全部",
                     count: store.notes.count,
                     dotColor: nil,
-                    isSelected: store.filterCategory == nil && !store.onlyPinned
+                    isSelected: store.filterTagID == nil && !store.onlyPinned
                 ) {
-                    store.filterCategory = nil
+                    store.filterTagID = nil
                     store.onlyPinned = false
                 }
 
@@ -224,24 +270,74 @@ struct MainPanelView: View {
 
                 Divider().frame(height: 14).padding(.horizontal, 2)
 
-                ForEach(NoteCategory.allCases.filter { $0 != .slate }) { cat in
-                    let cnt = store.notes.filter { $0.category == cat }.count
+                ForEach(store.tags) { tag in
+                    let cnt = store.notes.filter { $0.tagIDs.contains(tag.id) }.count
                     filterPill(
-                        title: cat.rawValue,
+                        title: tag.name,
                         count: cnt,
-                        dotColor: cat.color,
-                        isSelected: store.filterCategory == cat
+                        dotColor: tag.color,
+                        isSelected: store.filterTagID == tag.id
                     ) {
-                        if store.filterCategory == cat {
-                            store.filterCategory = nil
+                        if store.filterTagID == tag.id {
+                            store.filterTagID = nil
                         } else {
-                            store.filterCategory = cat
+                            store.filterTagID = tag.id
                         }
                     }
+                    .contextMenu {
+                        tagContextMenu(for: tag)
+                    }
                 }
+
+                Button {
+                    openTagModal(.create(attachToNoteID: nil))
+                } label: {
+                    HStack(spacing: 3) {
+                        Image(systemName: "plus")
+                            .font(.system(size: 10, weight: .bold))
+                        Text("新标签")
+                            .font(.system(size: 11, weight: .medium))
+                    }
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 4.5)
+                    .background(
+                        Capsule()
+                            .strokeBorder(style: StrokeStyle(lineWidth: 1, dash: [3, 2.5]))
+                            .foregroundStyle(Color.secondary.opacity(0.45))
+                    )
+                    .foregroundStyle(.secondary)
+                }
+                .buttonStyle(.plain)
+                .help("新建自定义标签（右键已有标签可编辑或删除）")
             }
             .padding(.horizontal, 14)
             .padding(.vertical, 8)
+        }
+    }
+
+    @ViewBuilder
+    private func tagContextMenu(for tag: TagItem) -> some View {
+        Button("编辑标签（重命名 / 换色）...") {
+            openTagModal(.edit(tag))
+        }
+
+        if let idx = store.tags.firstIndex(where: { $0.id == tag.id }) {
+            if idx > 0 {
+                Button("向左移动") {
+                    store.moveTag(id: tag.id, direction: -1)
+                }
+            }
+            if idx < store.tags.count - 1 {
+                Button("向右移动") {
+                    store.moveTag(id: tag.id, direction: 1)
+                }
+            }
+        }
+
+        Divider()
+
+        Button("删除标签", role: .destructive) {
+            store.deleteTag(id: tag.id)
         }
     }
 
@@ -252,32 +348,34 @@ struct MainPanelView: View {
         isSelected: Bool,
         action: @escaping () -> Void
     ) -> some View {
-        Button(action: action) {
+        let activeColor = dotColor ?? Color.accentColor
+
+        return Button(action: action) {
             HStack(spacing: 5) {
                 if let dot = dotColor {
                     Circle()
                         .fill(dot)
-                        .frame(width: 7, height: 7)
+                        .frame(width: 7.5, height: 7.5)
                 }
                 Text(title)
                     .font(.system(size: 11.5, weight: isSelected ? .semibold : .regular))
                 if count > 0 {
                     Text("\(count)")
                         .font(.system(size: 10, weight: .medium, design: .rounded))
-                        .foregroundStyle(isSelected ? Color.accentColor : Color.secondary)
+                        .foregroundStyle(isSelected ? activeColor : Color.secondary)
                 }
             }
             .padding(.horizontal, 10)
             .padding(.vertical, 4.5)
             .background(
                 Capsule()
-                    .fill(isSelected ? Color.accentColor.opacity(0.16) : Color.primary.opacity(0.045))
+                    .fill(isSelected ? activeColor.opacity(0.16) : Color.primary.opacity(0.045))
             )
             .overlay(
                 Capsule()
-                    .strokeBorder(isSelected ? Color.accentColor.opacity(0.35) : Color.clear, lineWidth: 0.8)
+                    .strokeBorder(isSelected ? activeColor.opacity(0.38) : Color.clear, lineWidth: 0.8)
             )
-            .foregroundStyle(isSelected ? Color.accentColor : Color.primary.opacity(0.85))
+            .foregroundStyle(isSelected ? activeColor : Color.primary.opacity(0.85))
         }
         .buttonStyle(.plain)
     }
@@ -293,7 +391,7 @@ struct MainPanelView: View {
                     Image(systemName: "note.text")
                         .font(.system(size: 28, weight: .light))
                         .foregroundStyle(.tertiary)
-                    Text(store.searchQuery.isEmpty ? "还没有便签" : "没有匹配的便签")
+                    Text(store.searchQuery.isEmpty && store.filterTagID == nil ? "还没有便签" : "没有匹配的便签")
                         .font(.system(size: 13, weight: .medium))
                         .foregroundStyle(.secondary)
                     Text("选中任意文字按 \(hotkeys.captureBinding.displayString) 即可一键存入")
@@ -330,11 +428,13 @@ struct MainPanelView: View {
         let isSelected = (store.selectedNoteID == item.id)
         let isHovered = (hoveredID == item.id)
         let hasCustomTitle = !item.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let attachedTags = store.tagsForNote(item)
+        let accentColor = store.primaryColor(for: item)
 
         return HStack(spacing: 9) {
             RoundedRectangle(cornerRadius: 2, style: .continuous)
-                .fill(item.category.color)
-                .frame(width: 3.5, height: 32)
+                .fill(accentColor)
+                .frame(width: 3.5, height: 34)
 
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 5) {
@@ -349,15 +449,38 @@ struct MainPanelView: View {
                         .lineLimit(1)
                 }
 
-                if hasCustomTitle {
-                    Text(item.previewSubtitle.isEmpty ? "（空内容）" : item.previewSubtitle)
-                        .font(.system(size: 11, design: .monospaced))
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                } else {
-                    Text(item.category.rawValue)
-                        .font(.system(size: 10))
-                        .foregroundStyle(.tertiary)
+                HStack(spacing: 5) {
+                    ForEach(attachedTags.prefix(2)) { tag in
+                        HStack(spacing: 3) {
+                            Circle()
+                                .fill(tag.color)
+                                .frame(width: 5, height: 5)
+                            Text(tag.name)
+                                .font(.system(size: 9.5, weight: .medium))
+                                .lineLimit(1)
+                        }
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 1)
+                        .background(Capsule().fill(tag.color.opacity(0.13)))
+                        .foregroundStyle(tag.color)
+                    }
+
+                    if attachedTags.count > 2 {
+                        Text("+\(attachedTags.count - 2)")
+                            .font(.system(size: 9.5))
+                            .foregroundStyle(.tertiary)
+                    }
+
+                    if hasCustomTitle {
+                        Text(item.previewSubtitle.isEmpty ? "（空内容）" : item.previewSubtitle)
+                            .font(.system(size: 10.5, design: .monospaced))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    } else if attachedTags.isEmpty {
+                        Text("未分类")
+                            .font(.system(size: 10))
+                            .foregroundStyle(.tertiary)
+                    }
                 }
             }
 
@@ -408,34 +531,58 @@ struct MainPanelView: View {
         Group {
             if let selectedID = store.selectedNoteID,
                let note = store.notes.first(where: { $0.id == selectedID }) {
-                VStack(alignment: .leading, spacing: 10) {
-                    // Sticky Note Top Toolbar
-                    HStack(spacing: 7) {
-                        ForEach(NoteCategory.allCases) { cat in
-                            Button {
-                                store.updateCategory(id: note.id, category: cat)
-                            } label: {
-                                HStack(spacing: 4) {
-                                    Circle()
-                                        .fill(cat.color)
-                                        .frame(width: 9, height: 9)
-                                    if note.category == cat {
-                                        Text(cat.rawValue)
-                                            .font(.system(size: 10.5, weight: .medium))
-                                    }
-                                }
-                                .padding(.horizontal, note.category == cat ? 8 : 5)
-                                .padding(.vertical, 4)
-                                .background(
-                                    Capsule()
-                                        .fill(note.category == cat ? cat.color.opacity(0.18) : Color.primary.opacity(0.04))
-                                )
-                            }
-                            .buttonStyle(.plain)
-                            .help("分类：\(cat.rawValue)")
-                        }
+                let accent = store.primaryColor(for: note)
 
-                        Spacer()
+                VStack(alignment: .leading, spacing: 10) {
+                    // Sticky Note Top Toolbar (Scrollable Multi-Tag Selector + Pin + Trash)
+                    HStack(spacing: 8) {
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 5) {
+                                ForEach(store.tags) { tag in
+                                    let isAttached = note.tagIDs.contains(tag.id)
+                                    Button {
+                                        store.toggleTagOnNote(tagID: tag.id, noteID: note.id)
+                                    } label: {
+                                        HStack(spacing: 4) {
+                                            Circle()
+                                                .fill(tag.color)
+                                                .frame(width: 7.5, height: 7.5)
+                                            Text(tag.name)
+                                                .font(.system(size: 10.5, weight: isAttached ? .semibold : .regular))
+                                                .lineLimit(1)
+                                        }
+                                        .padding(.horizontal, 8)
+                                        .padding(.vertical, 4)
+                                        .background(
+                                            Capsule()
+                                                .fill(isAttached ? tag.color.opacity(0.20) : Color.primary.opacity(0.045))
+                                        )
+                                        .overlay(
+                                            Capsule()
+                                                .strokeBorder(isAttached ? tag.color.opacity(0.45) : Color.clear, lineWidth: 0.8)
+                                        )
+                                        .foregroundStyle(isAttached ? tag.color : Color.secondary)
+                                    }
+                                    .buttonStyle(.plain)
+                                    .contextMenu {
+                                        tagContextMenu(for: tag)
+                                    }
+                                    .help("点击为当前便签添加/移除「\(tag.name)」标签（右键可编辑标签）")
+                                }
+
+                                Button {
+                                    openTagModal(.create(attachToNoteID: note.id))
+                                } label: {
+                                    Image(systemName: "plus")
+                                        .font(.system(size: 10, weight: .bold))
+                                        .frame(width: 22, height: 22)
+                                        .background(Circle().fill(Color.primary.opacity(0.06)))
+                                        .foregroundStyle(.secondary)
+                                }
+                                .buttonStyle(.plain)
+                                .help("新建自定义标签并绑定到当前便签")
+                            }
+                        }
 
                         Button {
                             store.togglePin(id: note.id)
@@ -445,6 +592,7 @@ struct MainPanelView: View {
                                     .font(.system(size: 11))
                                 Text(note.isPinned ? "已置顶" : "置顶")
                                     .font(.system(size: 11))
+                                    .fixedSize()
                             }
                             .padding(.horizontal, 8)
                             .padding(.vertical, 4)
@@ -472,7 +620,7 @@ struct MainPanelView: View {
                     HStack(spacing: 7) {
                         Image(systemName: "tag.fill")
                             .font(.system(size: 12))
-                            .foregroundStyle(note.category.color)
+                            .foregroundStyle(accent)
 
                         TextField(
                             "添加备注标题（方便搜索，粘贴时不会带出）...",
@@ -489,7 +637,7 @@ struct MainPanelView: View {
                     .padding(.vertical, 7)
                     .background(
                         RoundedRectangle(cornerRadius: 9, style: .continuous)
-                            .fill(note.category.color.opacity(0.08))
+                            .fill(accent.opacity(0.08))
                     )
 
                     // Content Body Editor
@@ -581,7 +729,7 @@ struct MainPanelView: View {
             shortcutHint(key: "↩", label: "一键粘贴上屏")
             shortcutHint(key: "⌘1~9", label: "数字秒贴")
             shortcutHint(key: "⌘N", label: "新建便签")
-            shortcutHint(key: "Esc", label: "收起")
+            shortcutHint(key: "右键标签", label: "编辑/删除")
 
             Spacer()
 

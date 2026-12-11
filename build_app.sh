@@ -25,6 +25,7 @@ swiftc \
     "$PROJECT_DIR/Sources/AutomationService.swift" \
     "$PROJECT_DIR/Sources/HUDToastWindow.swift" \
     "$PROJECT_DIR/Sources/SettingsDrawerView.swift" \
+    "$PROJECT_DIR/Sources/TagEditorModalView.swift" \
     "$PROJECT_DIR/Sources/MainPanelView.swift" \
     "$PROJECT_DIR/Sources/AppMain.swift" \
     -framework AppKit \
