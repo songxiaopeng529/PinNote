@@ -51,6 +51,35 @@ struct MainPanelView: View {
 
     var body: some View {
         ZStack {
+            if let problem = store.storageProblem {
+                VStack(spacing: 12) {
+                    Image(systemName: "exclamationmark.triangle")
+                        .font(.largeTitle)
+                        .foregroundStyle(.orange)
+                    Text(problem)
+                        .font(.headline)
+                    Text("写入已暂停。请先备份数据目录，恢复文件后再重新打开 PinNote。")
+                        .foregroundStyle(.secondary)
+                    Button("打开数据目录") {
+                        NSWorkspace.shared.open(store.storageURL.deletingLastPathComponent())
+                    }
+                }
+                .padding(24)
+            } else {
+                normalPanel
+            }
+        }
+        .frame(width: 750, height: 500)
+        .background(VisualEffectBackground(material: .popover, blendingMode: .behindWindow))
+        .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .strokeBorder(Color.primary.opacity(0.14), lineWidth: 1)
+        )
+    }
+
+    private var normalPanel: some View {
+        ZStack {
             VStack(spacing: 0) {
                 headerSearchBar
                 Divider().opacity(0.45)
@@ -124,13 +153,6 @@ struct MainPanelView: View {
                 .transition(.scale(scale: 0.96).combined(with: .opacity))
             }
         }
-        .frame(width: 750, height: 500)
-        .background(VisualEffectBackground(material: .popover, blendingMode: .behindWindow))
-        .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 18, style: .continuous)
-                .strokeBorder(Color.primary.opacity(0.14), lineWidth: 1)
-        )
         .onChange(of: uiState.openToken) { _, _ in
             store.ensureValidSelection()
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.03) {

@@ -28,6 +28,13 @@
 - 自定义标签：`~/Library/Application Support/PinNote/tags.json`
 （均为纯 JSON 明文结构，方便备份或软链到云盘同步）
 
+### 数据恢复
+- 从 v1.0.0 迁移时，PinNote 会先在同一目录保留一份 `notes.pre-migration-*.json` 原始备份，再写入新格式。
+- 如果现有数据读不出来或备份失败，PinNote 会暂停写入并显示提示。先备份整个数据目录，恢复文件后再重新打开应用。
+
+## 存储回归测试
+在 macOS 上运行 `bash scripts/test_storage.sh`。测试只使用临时目录和合成数据，不安装或启动 PinNote。
+
 ## 源码编译与打包 DMG
 ```bash
 zsh build_app.sh
