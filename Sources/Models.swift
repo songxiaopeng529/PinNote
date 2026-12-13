@@ -92,6 +92,7 @@ struct NoteItem: Identifiable, Codable, Equatable {
     var createdAt: Date
     var updatedAt: Date
     var useCount: Int
+    fileprivate var needsLegacyMigration = false
 
     // 仅用于兼容读取 v1.0.0 旧版 notes.json 中的 category 字段
     private enum CodingKeys: String, CodingKey {
@@ -131,7 +132,8 @@ struct NoteItem: Identifiable, Codable, Equatable {
         if let ids = try container.decodeIfPresent([UUID].self, forKey: .tagIDs) {
             self.tagIDs = ids
         } else if let legacyCategory = try container.decodeIfPresent(String.self, forKey: .category) {
-            // 无缝迁移 v1.0.0 的分类名称
+            needsLegacyMigration = true
+            // 迁移 v1.0.0 的分类名称
             if let matched = TagItem.defaultPresets.first(where: { $0.name == legacyCategory }) {
                 self.tagIDs = [matched.id]
             } else {
@@ -182,18 +184,25 @@ final class NoteStore: ObservableObject {
     @Published var filterTagID: UUID? = nil
     @Published var onlyPinned: Bool = false
 
+    @Published private(set) var storageProblem: String?
+
     let storageURL: URL
     let tagsStorageURL: URL
 
-    init() {
+    init(storageDirectory: URL? = nil) {
         let fm = FileManager.default
-        let appSupport = fm.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
-        let dir = appSupport.appendingPathComponent("PinNote", isDirectory: true)
-        try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
+        let dir = storageDirectory ?? fm.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("PinNote", isDirectory: true)
         self.storageURL = dir.appendingPathComponent("notes.json")
         self.tagsStorageURL = dir.appendingPathComponent("tags.json")
-        loadTags()
-        loadNotes()
+
+        do {
+            try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+        } catch {
+            storageProblem = "无法打开便签数据目录。"
+            return
+        }
+        loadStorage()
     }
 
     func tagsForNote(_ note: NoteItem) -> [TagItem] {
@@ -401,42 +410,65 @@ final class NoteStore: ObservableObject {
 
     // MARK: - Persistence
 
-    private func loadTags() {
-        let fm = FileManager.default
-        if fm.fileExists(atPath: tagsStorageURL.path),
-           let data = try? Data(contentsOf: tagsStorageURL),
-           let decoded = try? JSONDecoder().decode([TagItem].self, from: data) {
-            self.tags = decoded
-        } else {
-            self.tags = TagItem.defaultPresets
-            saveTags()
+    // Missing is the only state that permits defaults. A read error must not
+    // be mistaken for a first launch, even if the directory is writable.
+    private func readIfPresent(_ url: URL) throws -> Data? {
+        do {
+            return try Data(contentsOf: url)
+        } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
+            return nil
         }
     }
 
-    func saveTags() {
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-        if let data = try? encoder.encode(tags) {
-            try? data.write(to: tagsStorageURL, options: .atomic)
-        }
-    }
-
-    func loadNotes() {
-        let fm = FileManager.default
-        guard fm.fileExists(atPath: storageURL.path),
-              let data = try? Data(contentsOf: storageURL) else {
-            seedWelcomeNote()
-            return
-        }
+    private func loadStorage() {
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
-        if let decoded = try? decoder.decode([NoteItem].self, from: data) {
-            self.notes = decoded
-            self.selectedNoteID = filteredNotes.first?.id
-            // 写回一次完成新字段结构化升级
+        let tagData: Data?
+        let noteData: Data?
+
+        do {
+            tagData = try readIfPresent(tagsStorageURL)
+            tags = try tagData.map { try decoder.decode([TagItem].self, from: $0) }
+                ?? TagItem.defaultPresets
+        } catch {
+            storageProblem = "无法读取标签文件 tags.json。"
+            return
+        }
+
+        do {
+            noteData = try readIfPresent(storageURL)
+            if let noteData {
+                notes = try decoder.decode([NoteItem].self, from: noteData)
+                selectedNoteID = filteredNotes.first?.id
+            } else {
+                seedWelcomeNote()
+            }
+        } catch {
+            storageProblem = "无法读取便签文件 notes.json。"
+            return
+        }
+
+        // Validate both stores before initializing or migrating either one.
+        var backedUpLegacyNotes = false
+        if let noteData, notes.contains(where: { $0.needsLegacyMigration }) {
+            let url = storageURL.deletingLastPathComponent()
+                .appendingPathComponent("notes.pre-migration-\(UUID().uuidString).json")
+            do {
+                try noteData.write(to: url, options: .atomic)
+                backedUpLegacyNotes = true
+            } catch {
+                storageProblem = "无法备份旧版便签，已停止迁移。"
+                return
+            }
+        }
+
+        if tagData == nil {
+            writeTags(creating: true)
+        }
+        if noteData == nil {
+            writeNotes(creating: true)
+        } else if backedUpLegacyNotes {
             saveNotes()
-        } else {
-            seedWelcomeNote()
         }
     }
 
@@ -448,17 +480,45 @@ final class NoteStore: ObservableObject {
             tagIDs: defaultTagID.map { [$0] } ?? [],
             isPinned: true
         )
-        self.notes = [welcome]
-        self.selectedNoteID = welcome.id
-        saveNotes()
+        notes = [welcome]
+        selectedNoteID = welcome.id
     }
 
-    func saveNotes() {
+    private func saveTags() {
+        writeTags(creating: false)
+    }
+
+    private func writeTags(creating: Bool) {
+        write(tags, to: tagsStorageURL, creating: creating)
+    }
+
+    private func saveNotes() {
+        writeNotes(creating: false)
+    }
+
+    private func writeNotes(creating: Bool) {
+        write(notes, to: storageURL, creating: creating)
+    }
+
+    private func write<Value: Encodable>(_ value: Value, to url: URL, creating: Bool) {
+        guard storageProblem == nil else { return }
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         encoder.dateEncodingStrategy = .iso8601
-        if let data = try? encoder.encode(notes) {
-            try? data.write(to: storageURL, options: .atomic)
+        do {
+            let data = try encoder.encode(value)
+            if creating {
+                // Stage the complete file, then install it only if no file exists.
+                let staged = url.deletingLastPathComponent()
+                    .appendingPathComponent(".pinnote-\(UUID().uuidString).tmp")
+                defer { try? FileManager.default.removeItem(at: staged) }
+                try data.write(to: staged, options: .atomic)
+                try FileManager.default.linkItem(at: staged, to: url)
+            } else {
+                try data.write(to: url, options: .atomic)
+            }
+        } catch {
+            storageProblem = "无法保存 \(url.lastPathComponent)。"
         }
     }
 }

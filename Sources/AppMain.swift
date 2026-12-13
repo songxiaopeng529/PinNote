@@ -85,6 +85,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     @objc private func handleMenuNewNote() {
+        guard store.storageProblem == nil else {
+            showPanel(focus: .search)
+            return
+        }
         _ = store.createBlankNote()
         showPanel(focus: .title)
     }
@@ -168,6 +172,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 self.hidePanel(restoreFocus: true)
                 return nil
             }
+
+            if self.store.storageProblem != nil { return event }
 
             // ⌘ + N 新建便签
             if flags == .command && code == kVK_ANSI_N {
@@ -292,6 +298,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     private func captureSelectionFlow() {
+        guard store.storageProblem == nil else {
+            showPanel(focus: .search)
+            return
+        }
         Task { @MainActor in
             if let front = NSWorkspace.shared.frontmostApplication,
                front.bundleIdentifier != Bundle.main.bundleIdentifier {
@@ -301,7 +311,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             let result = await AutomationService.captureSelectedText()
             switch result {
             case .success(let text):
+                guard store.storageProblem == nil else {
+                    showPanel(focus: .search)
+                    return
+                }
                 let outcome = store.addCapturedText(text)
+                guard store.storageProblem == nil else {
+                    showPanel(focus: .search)
+                    return
+                }
                 HUDToastController.shared.show(.saved(outcome.item, isDuplicate: outcome.isDuplicate)) { [weak self] item in
                     self?.store.selectedNoteID = item.id
                     self?.showPanel(focus: .title)
